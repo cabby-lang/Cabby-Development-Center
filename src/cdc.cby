@@ -1,0 +1,1316 @@
+// cdc.cby -- the Cabby Development Center: a window's parts put
+// together by dragging them, and the Cabby it makes beside them.
+//
+//	cdc [FILE.cby]
+//
+// At the left, the parts (a label, a button, a text box, a list...), and
+// the window being made, as it will look on a computer or on a phone:
+// a part dragged from the left into it goes where it's dropped (in a row,
+// side by side; in a column, one under another), a part in it dragged
+// somewhere else moves there, and a click on one chooses it. At the
+// right, the part chosen (its name in the code, its words, what's called
+// when it's used), and the code: "Your code" is yours to write, and "Built
+// for you" is what the Development Center writes from the window, put
+// into yours where it's marked, each time it changes. Run runs it (as a
+// phone, in Android mode), and Build makes the program, or the Android app.
+//
+// The file is the program itself: the design is kept in it, on a line of
+// the part the Development Center writes, to open again.
+//
+// $CDC_TELL: what it does, printed (for its tests).
+
+use gui
+use look
+use files
+use directories
+use processes
+use shell
+use local parts
+
+const double PALETTE_W = 176.0
+const double ROW_H = 38.0
+const double GAP = 8.0
+
+object cdc : gui.window {
+	design D
+	str Code                   // the person's code, the marker where the built part goes
+	str Path                   // its file ("": not saved yet)
+	bool Changed
+	bool Tells
+	long Sel = -1              // the part chosen (-1: the window itself)
+	bool Filling               // (the properties being filled in: their changes not taken as the person's)
+	// the board: the palette, and the window being made
+	gui.canvas Board
+	list double Bx             // each part's box, as last drawn
+	list double By
+	list double Bw
+	list double Bh
+	list int ShownTab          // a tabs part's page showing (by part)
+	double FrameX              // the window's inside, as drawn
+	double FrameY
+	double FrameW
+	double FrameH
+	double Sc = 1.0            // how big it's drawn: smaller if it doesn't fit
+	str PressedKind            // a part being dragged from the palette ("": none)
+	long PressedPart = -1      // a part being dragged in the window (-1: none)
+	double PressX
+	double PressY
+	bool Dragging
+	double DropX               // where it would go, drawn as a line
+	double DropY
+	double DropW
+	double DropH
+	long DropAt = -1           // where among the parts (-1: nowhere)
+	int DropDepth
+	double DragAtX             // where the pointer is, dragging
+	double DragAtY
+	list double TabX           // each tab drawn in a tabs part's bar: where, how wide, whose, which
+	list double TabY
+	list double TabW
+	list double TabH
+	list long TabOf
+	list int TabN
+	// the properties
+	gui.label What
+	gui.entry NameBox
+	gui.label WordsLabel
+	gui.entry WordsBox
+	gui.label WhenLabel
+	gui.entry WhenBox
+	gui.button GoTo
+	gui.label SizeLabel
+	gui.number WBox
+	gui.number HBox
+	gui.button Up
+	gui.button Down
+	gui.button AddPage
+	gui.button Remove
+	// the code
+	gui.tabs Panes
+	gui.text_area Yours
+	gui.text_area BuiltCode
+	gui.text_area Said
+	gui.choice Mode
+	gui.label FileLabel
+	gui.button BuildButton
+	process Running
+
+	void build {
+		set_title "Cabby Development Center"
+		set_size 1440, 900
+		Tells = shell.has "CDC_TELL"
+		D.App = "my_app"
+		D.Title = "My app"
+		D.W = 480
+		D.H = 560
+		Code = new_code D
+		// the bar along the top
+		gui.row Top = add_row
+		Mode = Top.add_choice
+		Mode.add_option "Desktop"
+		Mode.add_option "Android"
+		Mode.on_change mode_changed
+		gui.button NewB = Top.add_button "New"
+		NewB.on_click new_clicked
+		gui.button OpenB = Top.add_button "Open"
+		OpenB.on_click open_clicked
+		gui.button SaveB = Top.add_button "Save"
+		SaveB.on_click save_clicked
+		gui.button RunB = Top.add_button "Run"
+		RunB.on_click run_clicked
+		BuildButton = Top.add_button "Build"
+		BuildButton.on_click build_clicked
+		FileLabel = Top.add_label "Not saved yet"
+		// the board, and at its right the properties and the code
+		gui.row Main = add_row
+		Board = Main.add_canvas 0, 0
+		Board.on_draw draw_board
+		Board.on_click board_pressed
+		Board.on_mouse_move board_moved
+		Board.on_release board_released
+		Board.on_key board_keyed
+		Board.set_description "The parts, and the window being made"
+		Board.set_minimum_size 820, 560
+		gui.column Side = Main.add_column
+		What = Side.add_label "The window"
+		gui.row R1 = Side.add_row
+		R1.add_label "Name in the code"
+		NameBox = R1.add_entry
+		NameBox.on_change props_changed
+		gui.row R2 = Side.add_row
+		WordsLabel = R2.add_label "Title"
+		WordsBox = R2.add_entry
+		WordsBox.on_change props_changed
+		gui.row R3 = Side.add_row
+		WhenLabel = R3.add_label "When clicked"
+		WhenBox = R3.add_entry
+		WhenBox.on_change props_changed
+		WhenBox.on_enter when_entered
+		GoTo = R3.add_button "Go to it"
+		GoTo.on_click go_to_handler
+		gui.row R4 = Side.add_row
+		SizeLabel = R4.add_label "Width, height"
+		WBox = R4.add_number 0, 4000
+		WBox.on_change props_changed
+		HBox = R4.add_number 0, 4000
+		HBox.on_change props_changed
+		gui.row R5 = Side.add_row
+		Up = R5.add_button "Move up"
+		Up.on_click move_up
+		Down = R5.add_button "Move down"
+		Down.on_click move_down
+		AddPage = R5.add_button "Add a page"
+		AddPage.on_click add_page
+		Remove = R5.add_button "Delete"
+		Remove.on_click remove_part
+		Panes = Side.add_tabs
+		gui.column YoursPage = Panes.add_tab "Your code"
+		Yours = YoursPage.add_text_area
+		Yours.set_minimum_size 540, 300
+		Yours.on_change code_changed
+		gui.column BuiltPage = Panes.add_tab "Built for you"
+		BuiltCode = BuiltPage.add_text_area
+		BuiltCode.set_editable false
+		gui.column SaidPage = Panes.add_tab "Output"
+		Said = SaidPage.add_text_area
+		Said.set_editable false
+		add_shortcut "Ctrl+S", save_clicked
+		add_shortcut "Ctrl+O", open_clicked
+		add_shortcut "Ctrl+N", new_clicked
+		add_shortcut "F5", run_clicked
+		Running.on_line ran_line
+		Running.on_end ran_end
+		show_code
+		fill_props
+		if shell.has "CDC_OPEN" {
+			open_file shell.get("CDC_OPEN")
+		}
+	}
+
+	void tell const str &Words {
+		if Tells {
+			println Words
+		}
+	}
+
+	// ---- the code
+
+	// the built part and the person's code shown again (stubs added for new handlers)
+	void show_code {
+		str With = with_stubs D, Code
+		if With != Code {
+			Code = With.copy
+			Filling = true
+			Yours.set_text Code
+			Filling = false
+		} else if Yours.text != Code {
+			Filling = true
+			Yours.set_text Code
+			Filling = false
+		}
+		BuiltCode.set_text generate(D)
+	}
+
+	void code_changed {
+		if Filling {
+			return
+		}
+		Code = Yours.text
+		Changed = true
+	}
+
+	// the design changed: the code written again, and the board drawn
+	void design_changed {
+		Changed = true
+		show_code
+		Board.redraw
+	}
+
+	// ---- the properties of what's chosen
+
+	void fill_props {
+		Filling = true
+		bool Window = Sel < 0 || Sel >= D.Parts.length
+		str Kind = Window ? "" : D.Parts[Sel].Kind.copy
+		if Window {
+			What.set_text "The window"
+			NameBox.set_text D.App
+			WordsLabel.set_text "Title"
+			WordsBox.set_text D.Title
+			SizeLabel.set_text "Width, height"
+			WBox.set_value D.W
+			HBox.set_value D.H
+		} else {
+			part P = D.Parts[Sel].copy
+			What.set_text kind_words(Kind) + ": " + P.Name
+			NameBox.set_text P.Name
+			str Wl = Kind == "choice" || Kind == "list" ? "Items, a, b" : (Kind == "entry" || Kind == "text area" ? "Text in it" : (Kind == "tab" ? "Its tab" : "Words"))
+			WordsLabel.set_text Wl
+			WordsBox.set_text P.Words
+			WhenBox.set_text P.Handler
+			SizeLabel.set_text Kind == "slider" ? "Least, most" : "Width, height (0: room)"
+			WBox.set_value P.W
+			HBox.set_value P.H
+		}
+		bool HasWords = Window || Kind == "label" || Kind == "button" || Kind == "check" || Kind == "choice" || Kind == "list" || Kind == "entry" || Kind == "text area" || Kind == "tab"
+		WordsLabel.set_visible HasWords
+		WordsBox.set_visible HasWords
+		bool HasWhen = !Window && event_of(Kind).length > 0
+		WhenLabel.set_visible HasWhen
+		WhenBox.set_visible HasWhen
+		GoTo.set_visible HasWhen
+		if HasWhen {
+			WhenLabel.set_text when_words(Kind)
+		}
+		bool HasSize = Window || Kind == "canvas" || Kind == "slider"
+		SizeLabel.set_visible HasSize
+		WBox.set_visible HasSize
+		HBox.set_visible HasSize
+		Up.set_visible !Window
+		Down.set_visible !Window
+		Remove.set_visible !Window
+		AddPage.set_visible !Window && (Kind == "tabs" || Kind == "tab")
+		Filling = false
+	}
+
+	void props_changed {
+		if Filling {
+			return
+		}
+		if Sel < 0 || Sel >= D.Parts.length {
+			str App = method_name NameBox.text
+			if App.length > 0 {
+				// (the object's name changed in the person's code too)
+				Code = Code.replace("object " + D.App + " :", "object " + App + " :").replace "\t" + D.App + " App\n", "\t" + App + " App\n"
+				D.App = App.copy
+			}
+			D.Title = WordsBox.text
+			D.W = WBox.value
+			D.H = HBox.value
+		} else {
+			str Name = field_name NameBox.text
+			if Name.length > 0 && Name != D.Parts[Sel].Name && !name_taken(Name) {
+				D.Parts[Sel].Name = Name.copy
+			}
+			D.Parts[Sel].Words = WordsBox.text
+			D.Parts[Sel].W = WBox.value
+			D.Parts[Sel].H = HBox.value
+			What.set_text kind_words(D.Parts[Sel].Kind) + ": " + D.Parts[Sel].Name
+		}
+		Changed = true
+		BuiltCode.set_text generate(D)
+		Board.redraw
+	}
+
+	bool name_taken const str &Name const {
+		for P in D.Parts {
+			if P.Name == Name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// a handler's name typed: kept when Enter's pressed (and its method
+	// made in the person's code, if it isn't there)
+	void when_entered {
+		if Sel < 0 || Sel >= D.Parts.length {
+			return
+		}
+		D.Parts[Sel].Handler = method_name WhenBox.text
+		Filling = true
+		WhenBox.set_text D.Parts[Sel].Handler
+		Filling = false
+		design_changed
+	}
+
+	// the chosen part's handler, in the person's code
+	void go_to_handler {
+		if Sel < 0 || Sel >= D.Parts.length {
+			return
+		}
+		str Typed = method_name WhenBox.text
+		if Typed.length > 0 && Typed != D.Parts[Sel].Handler {
+			D.Parts[Sel].Handler = Typed.copy
+			design_changed
+		}
+		str Name = D.Parts[Sel].Handler.copy
+		if Name.length == 0 {
+			return
+		}
+		long At = Code.find "\tvoid " + Name + " {"
+		if At < 0 {
+			return
+		}
+		Panes.set_selected 0
+		// (the caret inside it, on the line after its first)
+		long Inside = Code[At to].find "\n"
+		Yours.set_cursor At + Inside + 1
+		Yours.focus
+		tell "gone to " + Name + " at " + (At + Inside + 1).text
+	}
+
+	void move_up {
+		move_by -1
+	}
+
+	void move_down {
+		move_by 1
+	}
+
+	// the chosen part (and what's in it) moved before the one before it, or after the next
+	void move_by int Way {
+		if Sel < 0 || Sel >= D.Parts.length {
+			return
+		}
+		long Up = parent_of D, Sel
+		list long Kids = kids_of D, Up
+		long Me = -1
+		for i in Kids.length {
+			if Kids[i] == Sel {
+				Me = i
+			}
+		}
+		long Other = Me + Way
+		if Me < 0 || Other < 0 || Other >= Kids.length {
+			return
+		}
+		long To = Way < 0 ? Kids[Other] : block_end(D, Kids[Other])
+		move_block Sel, To, D.Parts[Sel].Depth
+	}
+
+	// a part and what's in it moved to before To (a place among all the
+	// parts, as they are now), at depth Depth; it stays chosen
+	void move_block long From, long To, int Depth {
+		long End = block_end D, From
+		if To >= From && To <= End {
+			return
+		}
+		list part Block
+		for i in From to End - 1 {
+			Block.add D.Parts[i].copy
+		}
+		int Shift = Depth - D.Parts[From].Depth
+		long N = End - From
+		for i in N {
+			D.Parts.remove_at From
+		}
+		long At = To > From ? To - N : To
+		for i in Block.length {
+			part P = Block[i].copy
+			P.Depth += Shift
+			D.Parts.insert At + i, P
+		}
+		Sel = At
+		tell "moved " + D.Parts[Sel].Name + " to " + At.text
+		fill_props
+		design_changed
+	}
+
+	void remove_part {
+		if Sel < 0 || Sel >= D.Parts.length {
+			return
+		}
+		long End = block_end D, Sel
+		tell "deleted " + D.Parts[Sel].Name
+		long N = End - Sel
+		for i in N {
+			D.Parts.remove_at Sel
+		}
+		Sel = -1
+		fill_props
+		design_changed
+	}
+
+	// another page in the chosen tabs (or the tabs of the page chosen)
+	void add_page {
+		if Sel < 0 || Sel >= D.Parts.length {
+			return
+		}
+		long T = D.Parts[Sel].Kind == "tab" ? parent_of(D, Sel) : Sel
+		if T < 0 || D.Parts[T].Kind != "tabs" {
+			return
+		}
+		long At = block_end D, T
+		part P
+		P.Kind = "tab"
+		P.Name = free_name D, "Page"
+		P.Words = "Page " + ((int)kids_of(D, T).length + 1).text
+		P.Depth = D.Parts[T].Depth + 1
+		D.Parts.insert At, P
+		Sel = At
+		fill_props
+		design_changed
+	}
+
+	// ---- a new part
+
+	// one of a kind, put at At among the parts, at Depth (tabs come with two pages)
+	void add_part const str &Kind, long At, int Depth {
+		part P
+		P.Kind = Kind.copy
+		P.Name = free_name D, name_base(Kind)
+		P.Words = first_words Kind
+		P.Depth = Depth
+		if Kind == "button" {
+			P.Handler = method_name(P.Name) + "_clicked"
+		}
+		if Kind == "slider" {
+			P.W = 0
+			P.H = 100
+		}
+		str Named = P.Name.copy
+		D.Parts.insert At, P
+		if Kind == "tabs" {
+			for i in 2 {
+				part T
+				T.Kind = "tab"
+				T.Name = free_name D, "Page"
+				T.Words = "Page " + (i + 1).text
+				T.Depth = Depth + 1
+				D.Parts.insert At + 1 + i, T
+			}
+		}
+		Sel = At
+		tell "added " + Named + " (" + Kind + ") at " + At.text + ", depth " + Depth.text
+		fill_props
+		design_changed
+	}
+
+	// a palette part clicked (not dragged): put in what's chosen, if it
+	// holds parts, or after it; else at the end of the window
+	void add_clicked_kind const str &Kind {
+		if Sel >= 0 && Sel < D.Parts.length {
+			str K = D.Parts[Sel].Kind.copy
+			if holds(K) && K != "tabs" {
+				add_part Kind, block_end(D, Sel), D.Parts[Sel].Depth + 1
+				return
+			}
+			add_part Kind, block_end(D, Sel), D.Parts[Sel].Depth
+			return
+		}
+		add_part Kind, D.Parts.length, 0
+	}
+
+	// ---- the board
+
+	// the palette's rows: a heading ("" kind) or a part
+	list str palette_rows const {
+		list str Rows = {"", "label", "button", "entry", "text area", "list", "check", "choice", "slider", "canvas", "separator", "", "row", "column", "tabs"}
+		return Rows
+	}
+
+	double palette_y int Row const {
+		// (a heading's row is shorter; the second heading starts the layout's)
+		double Y = 12.0
+		list str Rows = palette_rows
+		for i in Row {
+			Y += Rows[i].length == 0 ? 30.0 : ROW_H
+		}
+		return Y
+	}
+
+	// the palette row under Y (-1: none)
+	int palette_at double Mx, double My const {
+		if Mx < 8.0 || Mx > PALETTE_W - 8.0 {
+			return -1
+		}
+		list str Rows = palette_rows
+		for i in Rows.length {
+			double Y = palette_y((int)i)
+			double H = Rows[i].length == 0 ? 30.0 : ROW_H
+			if My >= Y && My < Y + H {
+				return Rows[i].length == 0 ? -1 : (int)i
+			}
+		}
+		return -1
+	}
+
+	void draw_board {
+		Board.fill_with "@background"
+		// the palette
+		Board.set_color "@card"
+		Board.fill_round_rectangle 8.0, 8.0, PALETTE_W - 16.0, (double)Board.height - 16.0, 10.0
+		list str Rows = palette_rows
+		int Heading = 0
+		for i in Rows.length {
+			double Y = palette_y((int)i)
+			if Rows[i].length == 0 {
+				Board.set_font "Sans Bold 12"
+				Board.set_color "@subtext"
+				Board.write 20.0, Y + 8.0, Heading == 0 ? "PARTS" : "LAYOUT"
+				Heading += 1
+				continue
+			}
+			bool Lit = PressedKind == Rows[i]
+			Board.set_color Lit ? "@accent" : "@field"
+			Board.fill_round_rectangle 16.0, Y + 3.0, PALETTE_W - 32.0, ROW_H - 6.0, 7.0
+			draw_kind_icon Rows[i], 26.0, Y + 11.0, Lit ? "@on_accent" : "@subtext"
+			Board.set_font "Sans 13"
+			Board.set_color Lit ? "@on_accent" : "@text"
+			Board.write 52.0, Y + 10.0, kind_words(Rows[i])
+		}
+		// the window being made: its frame, then its parts
+		double Room = (double)Board.width - PALETTE_W - 24.0
+		double Tall = (double)Board.height - 24.0
+		double Fw = D.Phone ? 390.0 : (double)D.W
+		double Fh = D.Phone ? 844.0 : (double)D.H
+		double Chrome = D.Phone ? 40.0 : 34.0
+		Sc = 1.0
+		if (Fw + 24.0) > Room {
+			Sc = Room / (Fw + 24.0)
+		}
+		if (Fh + Chrome + 24.0) * Sc > Tall {
+			Sc = Tall / (Fh + Chrome + 24.0)
+		}
+		double Ox = PALETTE_W + 12.0 + (Room - Fw * Sc) / 2.0
+		double Oy = 12.0 + (Tall - (Fh + Chrome) * Sc) / 2.0
+		if D.Phone {
+			Board.set_color "#1e1e2e"
+			Board.fill_round_rectangle Ox - 10.0 * Sc, Oy - 10.0 * Sc, (Fw + 20.0) * Sc, (Fh + Chrome + 20.0) * Sc, 34.0 * Sc
+		}
+		Board.set_color "@card"
+		Board.fill_round_rectangle Ox, Oy, Fw * Sc, (Fh + Chrome) * Sc, (D.Phone ? 26.0 : 10.0) * Sc
+		Board.set_color "@border"
+		Board.round_rectangle Ox, Oy, Fw * Sc, (Fh + Chrome) * Sc, (D.Phone ? 26.0 : 10.0) * Sc
+		// (its title bar; a phone's status bar)
+		Board.set_font "Sans Bold " + (13.0 * Sc).text
+		Board.set_color "@text"
+		if D.Phone {
+			Board.write Ox + 24.0 * Sc, Oy + 12.0 * Sc, "12:30"
+		} else {
+			look.write_centered Board, Ox + Fw * Sc / 2.0, Oy + 9.0 * Sc, D.Title
+			Board.set_color "@border"
+			Board.line Ox, Oy + Chrome * Sc, Ox + Fw * Sc, Oy + Chrome * Sc
+		}
+		double M = 12.0 * Sc
+		FrameX = Ox + M
+		FrameY = Oy + Chrome * Sc + M
+		FrameW = Fw * Sc - 2.0 * M
+		FrameH = Fh * Sc - 2.0 * M
+		// the parts, laid out
+		Bx.clear
+		By.clear
+		Bw.clear
+		Bh.clear
+		for i in D.Parts.length {
+			Bx.add 0.0
+			By.add 0.0
+			Bw.add 0.0
+			Bh.add 0.0
+		}
+		while ShownTab.length < D.Parts.length {
+			ShownTab.add 0
+		}
+		place_kids -1, FrameX, FrameY, FrameW, FrameH, false
+		TabX.clear
+		TabY.clear
+		TabW.clear
+		TabH.clear
+		TabOf.clear
+		TabN.clear
+		for i in D.Parts.length {
+			draw_part i
+		}
+		if D.Parts.length == 0 {
+			Board.set_font "Sans " + (14.0 * Sc).text
+			Board.set_color "@subtext"
+			look.write_centered Board, FrameX + FrameW / 2.0, FrameY + FrameH / 2.0 - 10.0, "Drag parts here from the left"
+		}
+		// the one chosen, and where a dragged one would go
+		if Sel >= 0 && Sel < D.Parts.length && Bw[Sel] > 0.0 {
+			Board.set_color "@accent"
+			Board.set_line_width 2.0
+			Board.round_rectangle Bx[Sel] - 3.0, By[Sel] - 3.0, Bw[Sel] + 6.0, Bh[Sel] + 6.0, 5.0
+			Board.set_line_width 1.0
+		}
+		if Dragging && DropAt >= 0 {
+			Board.set_color "@accent"
+			Board.fill_round_rectangle DropX, DropY, DropW, DropH, 2.0
+		}
+		if Dragging && PressedKind.length > 0 {
+			// (the part being dragged, under the pointer)
+			Board.set_color "@accent"
+			Board.fill_round_rectangle DragAtX + 8.0, DragAtY + 8.0, 120.0, 30.0, 7.0
+			Board.set_font "Sans 13"
+			Board.set_color "@on_accent"
+			Board.write DragAtX + 18.0, DragAtY + 14.0, kind_words(PressedKind)
+		}
+	}
+
+	// a small sign for each kind, in the palette
+	void draw_kind_icon const str &Kind, double X, double Y, const str &Ink {
+		Board.set_color Ink
+		Board.set_line_width 1.5
+		if Kind == "label" {
+			Board.write X + 1.0, Y - 2.0, "Aa"
+		} else if Kind == "button" {
+			Board.round_rectangle X, Y + 2.0, 18.0, 12.0, 4.0
+		} else if Kind == "entry" {
+			Board.rectangle X, Y + 3.0, 18.0, 11.0
+			Board.line X + 4.0, Y + 6.0, X + 4.0, Y + 11.0
+		} else if Kind == "text area" {
+			Board.rectangle X, Y, 18.0, 16.0
+			Board.line X + 3.0, Y + 5.0, X + 14.0, Y + 5.0
+			Board.line X + 3.0, Y + 10.0, X + 11.0, Y + 10.0
+		} else if Kind == "list" {
+			for j in 3 {
+				Board.line X, Y + 3.0 + 5.0 * (double)j, X + 18.0, Y + 3.0 + 5.0 * (double)j
+			}
+		} else if Kind == "check" {
+			Board.rectangle X + 2.0, Y + 2.0, 13.0, 13.0
+			Board.line X + 5.0, Y + 8.0, X + 8.0, Y + 11.0
+			Board.line X + 8.0, Y + 11.0, X + 13.0, Y + 5.0
+		} else if Kind == "choice" {
+			Board.rectangle X, Y + 3.0, 18.0, 11.0
+			Board.line X + 11.0, Y + 7.0, X + 13.5, Y + 10.0
+			Board.line X + 13.5, Y + 10.0, X + 16.0, Y + 7.0
+		} else if Kind == "slider" {
+			Board.line X, Y + 9.0, X + 18.0, Y + 9.0
+			Board.fill_circle X + 7.0, Y + 9.0, 4.0
+		} else if Kind == "canvas" {
+			Board.rectangle X, Y + 1.0, 18.0, 15.0
+			Board.circle X + 6.0, Y + 6.0, 2.0
+			Board.line X + 2.0, Y + 14.0, X + 9.0, Y + 8.0
+			Board.line X + 9.0, Y + 8.0, X + 16.0, Y + 14.0
+		} else if Kind == "separator" {
+			Board.line X, Y + 9.0, X + 18.0, Y + 9.0
+		} else if Kind == "row" {
+			Board.rectangle X, Y + 4.0, 8.0, 10.0
+			Board.rectangle X + 10.0, Y + 4.0, 8.0, 10.0
+		} else if Kind == "column" {
+			Board.rectangle X + 3.0, Y, 12.0, 7.0
+			Board.rectangle X + 3.0, Y + 9.0, 12.0, 7.0
+		} else if Kind == "tabs" {
+			Board.rectangle X, Y + 5.0, 18.0, 11.0
+			Board.rectangle X, Y + 1.0, 7.0, 4.0
+		}
+		Board.set_line_width 1.0
+	}
+
+	// ---- laying out, as gui will (near enough to see it)
+
+	double big const {
+		return D.Phone ? 1.3 : 1.0
+	}
+
+	// how tall a part wants to be, given Width
+	double need_h long I, double Width {
+		str K = D.Parts[I].Kind.copy
+		double S = Sc * big
+		if K == "label" || K == "check" {
+			return 24.0 * S
+		}
+		if K == "button" || K == "entry" || K == "choice" {
+			return 34.0 * S
+		}
+		if K == "slider" {
+			return 28.0 * S
+		}
+		if K == "separator" {
+			return 9.0 * Sc
+		}
+		if K == "text area" || K == "list" {
+			return 110.0 * Sc
+		}
+		if K == "canvas" {
+			return D.Parts[I].H > 0 ? (double)D.Parts[I].H * Sc : 100.0 * Sc
+		}
+		list long Kids = kids_of D, I
+		if K == "row" {
+			double Most = 34.0 * S
+			for k in Kids {
+				double H = need_h k, Width
+				Most = H > Most ? H : Most
+			}
+			return Most
+		}
+		if K == "tabs" {
+			double Most = 60.0 * Sc
+			if Kids.length > 0 {
+				int At = ShownTab[I] < (int)Kids.length ? ShownTab[I] : 0
+				double H = need_h Kids[At], Width
+				Most = H > Most ? H : Most
+			}
+			return 34.0 * S + Most + GAP * Sc
+		}
+		// a column, or a tab's page: one under another
+		double Sum = 0.0
+		for j in Kids.length {
+			Sum += need_h(Kids[j], Width) + (j > 0 ? GAP * Sc : 0.0)
+		}
+		return Sum < 40.0 * Sc ? 40.0 * Sc : Sum
+	}
+
+	// whether it takes spare height
+	bool stretches_h long I {
+		str K = D.Parts[I].Kind.copy
+		if K == "text area" || K == "list" || K == "tabs" {
+			return true
+		}
+		if K == "canvas" {
+			return D.Parts[I].H == 0
+		}
+		if K == "row" || K == "column" || K == "tab" {
+			for k in kids_of D, I {
+				if stretches_h k {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	// how wide it wants to be in a row (0: as wide as there's room)
+	double need_w long I {
+		str K = D.Parts[I].Kind.copy
+		double S = Sc * big
+		Board.set_font "Sans " + (14.0 * S).text
+		if K == "label" {
+			return Board.text_width(D.Parts[I].Words) + 4.0
+		}
+		if K == "button" {
+			return Board.text_width(D.Parts[I].Words) + 28.0 * S
+		}
+		if K == "check" {
+			return Board.text_width(D.Parts[I].Words) + 30.0 * S
+		}
+		if K == "separator" {
+			return 9.0 * Sc
+		}
+		if K == "canvas" && D.Parts[I].W > 0 {
+			return (double)D.Parts[I].W * Sc
+		}
+		return 0.0
+	}
+
+	// part I's parts (-1: the window's) put in X, Y, Width by Height
+	void place_kids long I, double X, double Y, double Width, double Height, bool Across {
+		list long Kids = kids_of D, I
+		if Kids.length == 0 {
+			return
+		}
+		double G = GAP * Sc
+		if Across {
+			// side by side: the fixed ones their width, the rest sharing what's left
+			double Fixed = 0.0
+			int Free = 0
+			for k in Kids {
+				double W = need_w k
+				Fixed += W
+				if W <= 0.0 {
+					Free += 1
+				}
+			}
+			Fixed += G * (double)(Kids.length - 1)
+			double Each = Free > 0 ? (Width - Fixed) / (double)Free : 0.0
+			Each = Each < 30.0 * Sc ? 30.0 * Sc : Each
+			double At = X
+			for k in Kids {
+				double W = need_w k
+				W = W <= 0.0 ? Each : W
+				double H = stretches_h(k) ? Height : need_h(k, W)
+				place k, At, Y, W, H
+				At += W + G
+			}
+			return
+		}
+		// one under another: the ones that stretch sharing what's spare
+		double Sum = 0.0
+		int Stretchy = 0
+		for j in Kids.length {
+			Sum += need_h(Kids[j], Width) + (j > 0 ? G : 0.0)
+			if stretches_h Kids[j] {
+				Stretchy += 1
+			}
+		}
+		double Spare = Height - Sum
+		Spare = Spare < 0.0 ? 0.0 : Spare
+		double At = Y
+		for k in Kids {
+			double H = need_h k, Width
+			if Stretchy > 0 && stretches_h(k) {
+				H += Spare / (double)Stretchy
+			}
+			place k, X, At, Width, H
+			At += H + G
+		}
+	}
+
+	void place long I, double X, double Y, double Width, double Height {
+		Bx[I] = X
+		By[I] = Y
+		Bw[I] = Width
+		Bh[I] = Height
+		str K = D.Parts[I].Kind.copy
+		if K == "row" {
+			place_kids I, X, Y, Width, Height, true
+		} else if K == "column" || K == "tab" {
+			place_kids I, X, Y, Width, Height, false
+		} else if K == "tabs" {
+			// (only the page showing is laid out: the others have no box)
+			list long Kids = kids_of D, I
+			double Bar = 34.0 * Sc * big
+			int Showing = ShownTab[I] < (int)Kids.length ? ShownTab[I] : 0
+			for j in Kids.length {
+				if j == Showing {
+					long P = Kids[j]
+					Bx[P] = X
+					By[P] = Y + Bar
+					Bw[P] = Width
+					Bh[P] = Height - Bar
+					place_kids P, X + 8.0 * Sc, Y + Bar + 8.0 * Sc, Width - 16.0 * Sc, Height - Bar - 16.0 * Sc, false
+				}
+			}
+		}
+	}
+
+	// a part drawn in its box, as it will look
+	void draw_part long I {
+		if Bw[I] <= 0.0 || Bh[I] <= 0.0 {
+			return
+		}
+		part P = D.Parts[I].copy
+		double X = Bx[I]
+		double Y = By[I]
+		double W = Bw[I]
+		double H = Bh[I]
+		double S = Sc * big
+		Board.set_font "Sans " + (14.0 * S).text
+		str K = P.Kind.copy
+		if K == "label" {
+			Board.set_color "@text"
+			Board.write X, Y + 3.0 * S, P.Words
+		} else if K == "button" {
+			Board.set_color "@field"
+			Board.fill_round_rectangle X, Y, W, H, 7.0 * Sc
+			Board.set_color "@border"
+			Board.round_rectangle X, Y, W, H, 7.0 * Sc
+			Board.set_color "@text"
+			look.write_centered Board, X + W / 2.0, Y + (H - 18.0 * S) / 2.0, P.Words
+		} else if K == "entry" || K == "choice" {
+			Board.set_color "@field"
+			Board.fill_round_rectangle X, Y, W, H, 6.0 * Sc
+			Board.set_color "@border"
+			Board.round_rectangle X, Y, W, H, 6.0 * Sc
+			str Shown = K == "choice" ? (items_of(P.Words).length > 0 ? items_of(P.Words)[0] : "") : P.Words.copy
+			Board.set_color "@text"
+			Board.write X + 10.0 * S, Y + (H - 18.0 * S) / 2.0, look.fitted(Board, Shown, W - 40.0 * S)
+			if K == "choice" {
+				Board.set_color "@subtext"
+				Board.line X + W - 22.0 * S, Y + H / 2.0 - 3.0 * S, X + W - 17.0 * S, Y + H / 2.0 + 2.0 * S
+				Board.line X + W - 17.0 * S, Y + H / 2.0 + 2.0 * S, X + W - 12.0 * S, Y + H / 2.0 - 3.0 * S
+			}
+		} else if K == "text area" || K == "list" {
+			Board.set_color "@field"
+			Board.fill_round_rectangle X, Y, W, H, 6.0 * Sc
+			Board.set_color "@border"
+			Board.round_rectangle X, Y, W, H, 6.0 * Sc
+			Board.set_color "@text"
+			if K == "list" {
+				list str Items = items_of P.Words
+				for j in Items.length {
+					double Ly = Y + 6.0 * S + 26.0 * S * (double)j
+					if Ly + 22.0 * S > Y + H {
+						break
+					}
+					Board.write X + 10.0 * S, Ly + 3.0 * S, Items[j]
+				}
+			} else {
+				Board.write X + 10.0 * S, Y + 8.0 * S, P.Words
+			}
+		} else if K == "check" {
+			Board.set_color "@field"
+			Board.fill_round_rectangle X, Y + 3.0 * S, 18.0 * S, 18.0 * S, 4.0 * Sc
+			Board.set_color "@border"
+			Board.round_rectangle X, Y + 3.0 * S, 18.0 * S, 18.0 * S, 4.0 * Sc
+			Board.set_color "@text"
+			Board.write X + 26.0 * S, Y + 3.0 * S, P.Words
+		} else if K == "slider" {
+			Board.set_color "@track"
+			Board.fill_round_rectangle X, Y + H / 2.0 - 3.0 * S, W, 6.0 * S, 3.0 * S
+			Board.set_color "@accent"
+			Board.fill_round_rectangle X, Y + H / 2.0 - 3.0 * S, W * 0.4, 6.0 * S, 3.0 * S
+			Board.fill_circle X + W * 0.4, Y + H / 2.0, 9.0 * S
+		} else if K == "canvas" {
+			Board.set_color "@border"
+			Board.rectangle X, Y, W, H
+			Board.set_color "@subtext"
+			Board.set_font "Sans " + (12.0 * Sc).text
+			look.write_centered Board, X + W / 2.0, Y + H / 2.0 - 8.0 * Sc, P.Name + ": drawn by " + draw_of(P)
+		} else if K == "separator" {
+			Board.set_color "@border"
+			bool Across = parent_of(D, I) >= 0 && D.Parts[parent_of(D, I)].Kind == "row"
+			if Across {
+				Board.line X + W / 2.0, Y, X + W / 2.0, Y + H
+			} else {
+				Board.line X, Y + H / 2.0, X + W, Y + H / 2.0
+			}
+		} else if K == "row" || K == "column" {
+			// (dashed-looking edges, so where it is shows)
+			Board.set_color "@faint"
+			Board.round_rectangle X - 2.0, Y - 2.0, W + 4.0, H + 4.0, 4.0
+		} else if K == "tabs" {
+			list long Kids = kids_of D, I
+			double Bar = 34.0 * S
+			Board.set_color "@border"
+			Board.round_rectangle X, Y + Bar, W, H - Bar, 6.0 * Sc
+			double Tx = X
+			int Showing = ShownTab[I] < (int)Kids.length ? ShownTab[I] : 0
+			for j in Kids.length {
+				str T = D.Parts[Kids[j]].Words.copy
+				double Tw = Board.text_width(T) + 24.0 * S
+				Board.set_color j == Showing ? "@accent" : "@field"
+				Board.fill_round_rectangle Tx, Y + 2.0 * S, Tw, Bar - 4.0 * S, 6.0 * Sc
+				Board.set_color j == Showing ? "@on_accent" : "@text"
+				Board.write Tx + 12.0 * S, Y + (Bar - 18.0 * S) / 2.0, T
+				TabX.add Tx
+				TabY.add Y
+				TabW.add Tw
+				TabH.add Bar
+				TabOf.add I
+				TabN.add (int)j
+				Tx += Tw + 4.0 * S
+			}
+		}
+	}
+
+	// the deepest part with room for others under Mx, My (-1: the window)
+	long holder_at double Mx, double My, long Not {
+		long Best = -1
+		for i in D.Parts.length {
+			if i == Not || inside_block(i, Not) {
+				continue
+			}
+			str K = D.Parts[i].Kind.copy
+			if (K == "row" || K == "column" || K == "tab") && Bw[i] > 0.0 &&
+					Mx >= Bx[i] && Mx < Bx[i] + Bw[i] && My >= By[i] && My < By[i] + Bh[i] {
+				Best = i
+			}
+		}
+		return Best
+	}
+
+	// whether part I is inside part Of's block (part Of itself, or held by it)
+	bool inside_block long I, long Of {
+		if Of < 0 {
+			return false
+		}
+		return I >= Of && I < block_end(D, Of)
+	}
+
+	// where a part dropped at Mx, My would go: DropAt, DropDepth, and the line drawn
+	void find_drop double Mx, double My, long Not {
+		DropAt = -1
+		if Mx < FrameX - 12.0 || Mx > FrameX + FrameW + 12.0 || My < FrameY - 12.0 || My > FrameY + FrameH + 12.0 {
+			return
+		}
+		long H = holder_at Mx, My, Not
+		bool Across = H >= 0 && D.Parts[H].Kind == "row"
+		DropDepth = H < 0 ? 0 : D.Parts[H].Depth + 1
+		list long Kids = kids_of D, H
+		double Hx = H < 0 ? FrameX : Bx[H]
+		double Hy = H < 0 ? FrameY : By[H]
+		double Hw = H < 0 ? FrameW : Bw[H]
+		double Hh = H < 0 ? FrameH : Bh[H]
+		// before the first kid whose middle is past the pointer; else at the end
+		DropAt = block_end D, H
+		double Line = Across ? Hx : Hy
+		bool Found = false
+		for k in Kids {
+			if k == Not {
+				continue
+			}
+			double Mid = Across ? Bx[k] + Bw[k] / 2.0 : By[k] + Bh[k] / 2.0
+			double Pos = Across ? Mx : My
+			if Pos < Mid {
+				DropAt = k
+				Line = Across ? Bx[k] - 4.0 : By[k] - 4.0
+				Found = true
+				break
+			}
+			Line = Across ? Bx[k] + Bw[k] + 2.0 : By[k] + Bh[k] + 2.0
+		}
+		if !Found && Kids.length == 0 {
+			Line = Across ? Hx + 2.0 : Hy + 2.0
+		}
+		if Across {
+			DropX = Line
+			DropY = Hy
+			DropW = 3.0
+			DropH = Hh
+		} else {
+			DropX = Hx
+			DropY = Line
+			DropW = Hw
+			DropH = 3.0
+		}
+	}
+
+	// the part (not a holder's empty room) under Mx, My: the deepest (-1: none)
+	long part_at double Mx, double My {
+		long Best = -1
+		for i in D.Parts.length {
+			if Bw[i] > 0.0 && Mx >= Bx[i] - 3.0 && Mx < Bx[i] + Bw[i] + 3.0 && My >= By[i] - 3.0 && My < By[i] + Bh[i] + 3.0 {
+				Best = i
+			}
+		}
+		return Best
+	}
+
+	// the tab under Mx, My in a tabs part's bar: shown (whether it was one)
+	bool tab_clicked double Mx, double My {
+		for t in TabX.length {
+			if Mx >= TabX[t] && Mx < TabX[t] + TabW[t] && My >= TabY[t] && My < TabY[t] + TabH[t] {
+				long Of = TabOf[t]
+				ShownTab[Of] = TabN[t]
+				list long Kids = kids_of D, Of
+				Sel = Kids[TabN[t]]
+				return true
+			}
+		}
+		return false
+	}
+
+	void board_pressed {
+		double Mx = (double)Board.mouse_x
+		double My = (double)Board.mouse_y
+		PressX = Mx
+		PressY = My
+		Dragging = false
+		PressedKind = ""
+		PressedPart = -1
+		int Row = palette_at Mx, My
+		if Row >= 0 {
+			list str Rows = palette_rows
+			PressedKind = Rows[Row].copy
+			Board.redraw
+			return
+		}
+		if tab_clicked Mx, My {
+			fill_props
+			Board.redraw
+			return
+		}
+		long P = part_at Mx, My
+		Sel = P
+		PressedPart = P
+		fill_props
+		Board.redraw
+	}
+
+	void board_moved {
+		if !gui.mouse_held || (PressedKind.length == 0 && PressedPart < 0) {
+			return
+		}
+		double Mx = (double)Board.mouse_x
+		double My = (double)Board.mouse_y
+		double Dx = Mx - PressX
+		double Dy = My - PressY
+		if !Dragging && Dx * Dx + Dy * Dy < 36.0 {
+			return
+		}
+		Dragging = true
+		DragAtX = Mx
+		DragAtY = My
+		find_drop Mx, My, PressedPart
+		Board.redraw
+	}
+
+	void board_released {
+		double Mx = (double)Board.mouse_x
+		double My = (double)Board.mouse_y
+		str Kind = PressedKind.copy
+		long Part = PressedPart
+		bool Was = Dragging
+		PressedKind = ""
+		PressedPart = -1
+		Dragging = false
+		if Kind.length > 0 {
+			if !Was {
+				add_clicked_kind Kind
+				return
+			}
+			find_drop Mx, My, -1
+			if DropAt >= 0 {
+				add_part Kind, DropAt, DropDepth
+				return
+			}
+		} else if Part >= 0 && Was {
+			find_drop Mx, My, Part
+			if DropAt >= 0 {
+				move_block Part, DropAt, DropDepth
+				return
+			}
+		}
+		Board.redraw
+	}
+
+	void board_keyed {
+		str K = Board.key
+		if K == "delete" {
+			remove_part
+		} else if K == "escape" {
+			Sel = -1
+			fill_props
+			Board.redraw
+		}
+	}
+
+	// ---- the bar's buttons
+
+	void mode_changed {
+		D.Phone = Mode.selected == 1
+		BuildButton.set_text D.Phone ? "Build apk" : "Build"
+		design_changed
+	}
+
+	void new_clicked {
+		D.Parts.clear
+		D.App = "my_app"
+		D.Title = "My app"
+		D.W = 480
+		D.H = 560
+		Code = new_code D
+		Path = ""
+		Sel = -1
+		FileLabel.set_text "Not saved yet"
+		fill_props
+		design_changed
+		Changed = false
+	}
+
+	void open_clicked {
+		ask_open_file opened
+	}
+
+	void opened {
+		open_file chosen_file
+	}
+
+	void open_file const str &File {
+		if !files.exists File {
+			tell "no such file: " + File
+			return
+		}
+		str Text = files.read File
+		design Got = design_in Text
+		Code = code_in Text
+		if Got.App.length > 0 {
+			D = Got
+		} else {
+			// (not made here: its object's name taken from its code)
+			D.Parts.clear
+			long O = Code.find "object "
+			if O >= 0 {
+				str Rest = Code[O + 7 to]
+				long Sp = Rest.find " "
+				if Sp > 0 {
+					D.App = Rest[to Sp - 1]
+				}
+			}
+		}
+		Mode.set_selected D.Phone ? 1 : 0
+		Path = File.copy
+		FileLabel.set_text Path
+		Sel = -1
+		ShownTab.clear
+		fill_props
+		show_code
+		Board.redraw
+		Changed = false
+		tell "opened " + Path + ": " + D.Parts.length.text + " parts"
+	}
+
+	void save_clicked {
+		if Path.length == 0 {
+			ask_save_file method_name(D.App) + ".cby", save_chosen
+			return
+		}
+		str File = Path.copy
+		save_to File
+	}
+
+	void save_chosen {
+		save_to chosen_file
+	}
+
+	void save_to const str &File {
+		files.write File, assemble(D, Code)
+		Path = File.copy
+		FileLabel.set_text Path
+		Changed = false
+		tell "saved " + Path
+	}
+
+	// where Run and Build put it, if it's not been saved: a folder of the Development Center's own
+	str work_file {
+		if Path.length > 0 {
+			str File = Path.copy
+			save_to File
+			return File
+		}
+		str Home = shell.has("HOME") ? shell.get("HOME") : "/tmp"
+		str Dir = Home + "/.cache/cdc"
+		directories.make Dir
+		str File = Dir + "/" + method_name(D.App) + ".cby"
+		files.write File, assemble(D, Code)
+		return File
+	}
+
+	str q const str &S {
+		return "'" + S.replace("'", "'\\''") + "'"
+	}
+
+	void run_clicked {
+		str File = work_file
+		str Phone = D.Phone ? "CABBY_GUI_PHONE=390x844 " : ""
+		str Command = Phone + "cabby " + q(File)
+		start "Running " + File, Command
+	}
+
+	void build_clicked {
+		str File = work_file
+		str Out = File.ends_with(".cby") ? File[to File.length - 5] : File + ".out"
+		if D.Phone {
+			str Id = "org.cabby." + method_name(D.App)
+			str Title = D.Title.copy
+			str Command = "cabby -c " + q(File) + " --android --app-name " + q(Title) + " --app-id " + Id + " -o " + q(Out + ".apk")
+			start "Building " + Out + ".apk", Command
+		} else {
+			str Command = "cabby -c " + q(File) + " -o " + q(Out)
+			start "Building " + Out, Command
+		}
+	}
+
+	// a command run, what it prints shown in Output
+	void start const str &Doing, const str &Command {
+		if Running.is_running {
+			Running.stop
+		}
+		Said.set_text Doing + "\n"
+		Panes.set_selected 2
+		tell "started: " + Command
+		Running.start Command + " 2>&1"
+	}
+
+	void ran_line {
+		Said.set_text Said.text + Running.line + "\n"
+		tell "said: " + Running.line
+	}
+
+	void ran_end {
+		int Status = Running.status
+		Said.set_text Said.text + (Status == 0 ? "Done." : "It stopped, saying why above (" + Status.text + ").") + "\n"
+		tell "ended: " + Status.text
+	}
+}
+
+int main int Argc, str Argv[] {
+	if Argc >= 2 {
+		shell.set "CDC_OPEN", Argv[1]
+	}
+	cdc W
+	W.run
+	return 0
+}

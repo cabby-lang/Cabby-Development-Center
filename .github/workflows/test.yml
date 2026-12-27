@@ -1,0 +1,37 @@
+# The Cabby Development Center built, checked, and its tests run (its
+# window by a script with no screen, and the program it makes compiled
+# and run), on Arch.
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install what it builds with
+        run: ci/install.sh
+      - name: Build Cabby
+        run: |
+          # (Cabby's branch of the same name as this one, if there is one, else its main)
+          git clone --depth 1 --branch "${GITHUB_HEAD_REF:-${GITHUB_REF_NAME}}" https://github.com/cabby-lang/cabby /opt/cabby ||
+            git clone --depth 1 https://github.com/cabby-lang/cabby /opt/cabby
+          make -C /opt/cabby -j"$(nproc)" cabby lib/libcabbyrt.a lib/libcabbygui.so lib/libcabbygui.a lib/gui.link
+          echo /opt/cabby >> "$GITHUB_PATH"
+      - name: Check
+        run: make check
+      - name: Build
+        run: make
+      - name: Test
+        run: mkdir -p shots && tests/run.sh ./cdc shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdc-shots
+          path: shots/
