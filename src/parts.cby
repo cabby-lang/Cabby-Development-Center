@@ -1,0 +1,545 @@
+// parts.cby -- the Development Center's parts: what each one is, the
+// Cabby it's written as, and the design kept in the file it makes.
+//
+// A design is the window (its object's name, its title and size, and
+// whether it's for a computer or a phone) and its parts in order, each
+// part's own parts straight after it, one deeper: a row's buttons after
+// the row. The file it makes is the person's own code, with one marked
+// part the Development Center writes (between the two lines below), which
+// also keeps the design, as JSON on a line of its own, to open again.
+
+use json
+
+const str START_LINE = "\t// ---- built by the Development Center: change it there, not here ----"
+const str END_LINE = "\t// ---- end of what it builds ----"
+const str MARKER_LINE = "\t// ==== the Development Center's part (Built for you) goes here ===="
+
+struct part {
+	str Kind               // "label", "button", "entry", "text area", "list", "check",
+	                       // "slider", "choice", "canvas", "separator"; "row", "column",
+	                       // "tabs" and its "tab" pages hold others
+	str Name               // in the code: Add, Title
+	str Words              // a label's or button's words; a list's or drop-down's items, a, b
+	str Handler            // what's called when it's used: add_clicked ("": nothing)
+	int Depth              // how deep: 0 in the window, 1 in a row in the window...
+	int W                  // a canvas's width (0: as wide as there's room); a slider's least
+	int H                  // a canvas's height (0: as tall as there's room); a slider's most
+}
+
+struct design {
+	str App                // the window's object: practice_log
+	str Title
+	int W
+	int H
+	bool Phone
+	list part Parts
+}
+
+// ---- what each kind is
+
+// the kinds, as the palette shows them: its words, and its kind
+list str part_kinds {
+	list str K = {"label", "button", "entry", "text area", "list", "check", "choice", "slider", "canvas", "separator", "row", "column", "tabs"}
+	return K
+}
+
+str kind_words const str &Kind {
+	if Kind == "label" {
+		return "Label"
+	}
+	if Kind == "button" {
+		return "Button"
+	}
+	if Kind == "entry" {
+		return "Text box"
+	}
+	if Kind == "text area" {
+		return "Text area"
+	}
+	if Kind == "list" {
+		return "List"
+	}
+	if Kind == "check" {
+		return "Check box"
+	}
+	if Kind == "choice" {
+		return "Drop-down"
+	}
+	if Kind == "slider" {
+		return "Slider"
+	}
+	if Kind == "canvas" {
+		return "Canvas"
+	}
+	if Kind == "separator" {
+		return "Line"
+	}
+	if Kind == "row" {
+		return "Row"
+	}
+	if Kind == "column" {
+		return "Column"
+	}
+	if Kind == "tabs" {
+		return "Tabs"
+	}
+	if Kind == "tab" {
+		return "Tab page"
+	}
+	return Kind.copy
+}
+
+// whether it holds other parts
+bool holds const str &Kind {
+	return Kind == "row" || Kind == "column" || Kind == "tabs" || Kind == "tab"
+}
+
+// its Cabby type ("" for a line, which has none)
+str type_of const str &Kind {
+	if Kind == "entry" {
+		return "gui.entry"
+	}
+	if Kind == "text area" {
+		return "gui.text_area"
+	}
+	if Kind == "check" {
+		return "gui.check"
+	}
+	if Kind == "tab" {
+		return "gui.column"
+	}
+	if Kind == "separator" {
+		return ""
+	}
+	return "gui." + Kind
+}
+
+// whether it's kept in a field of the window (a row, a column and a tab
+// page are only for laying out: they're the builder's own)
+bool kept const str &Kind {
+	return !holds(Kind) || Kind == "tabs"
+}
+
+// what it calls its handler for ("": nothing)
+str event_of const str &Kind {
+	if Kind == "button" || Kind == "canvas" {
+		return "on_click"
+	}
+	if Kind == "entry" {
+		return "on_enter"
+	}
+	if Kind == "check" {
+		return "on_toggle"
+	}
+	if Kind == "list" {
+		return "on_select"
+	}
+	if Kind == "choice" || Kind == "text area" || Kind == "slider" || Kind == "tabs" {
+		return "on_change"
+	}
+	return ""
+}
+
+// its handler's label in the properties
+str when_words const str &Kind {
+	if Kind == "button" || Kind == "canvas" {
+		return "When clicked"
+	}
+	if Kind == "entry" {
+		return "When Enter's pressed"
+	}
+	if Kind == "check" {
+		return "When ticked"
+	}
+	if Kind == "list" || Kind == "choice" {
+		return "When chosen"
+	}
+	if Kind == "tabs" {
+		return "When a page shows"
+	}
+	if Kind == "text area" || Kind == "slider" {
+		return "When changed"
+	}
+	return ""
+}
+
+// the words a new one starts with
+str first_words const str &Kind {
+	if Kind == "label" {
+		return "Some words"
+	}
+	if Kind == "button" {
+		return "Click me"
+	}
+	if Kind == "check" {
+		return "Tick me"
+	}
+	if Kind == "choice" {
+		return "One, Two, Three"
+	}
+	if Kind == "list" {
+		return "First, Second, Third"
+	}
+	return ""
+}
+
+// a name in the code's first part: Button for a button, Box for a text box
+str name_base const str &Kind {
+	if Kind == "entry" {
+		return "Box"
+	}
+	if Kind == "text area" {
+		return "Notes"
+	}
+	if Kind == "check" {
+		return "Check"
+	}
+	if Kind == "choice" {
+		return "Choice"
+	}
+	if Kind == "tab" {
+		return "Page"
+	}
+	if Kind == "separator" {
+		return "Line"
+	}
+	str W = kind_words Kind
+	return W.replace " ", ""
+}
+
+// ---- names
+
+bool name_char char C {
+	int N = (int)C & 255
+	return (N >= 65 && N <= 90) || (N >= 97 && N <= 122) || (N >= 48 && N <= 57) || C == '_'
+}
+
+// made fit to be a field's name: letters, digits and _, starting with a capital
+str field_name const str &Typed {
+	str Out = ""
+	for i in Typed.length {
+		if name_char Typed[i] {
+			Out = Out + Typed[i to i]
+		}
+	}
+	while Out.length > 0 && (int)Out[0] >= 48 && (int)Out[0] <= 57 {
+		Out = Out[1 to]
+	}
+	if Out.length == 0 {
+		return ""
+	}
+	str First = Out[0 to 0]
+	return First.upper + Out[1 to]
+}
+
+// made fit to be a handler's or an object's name: small letters, digits and _
+str method_name const str &Typed {
+	str Out = ""
+	str Small = Typed.lower.replace " ", "_"
+	for i in Small.length {
+		if name_char Small[i] {
+			Out = Out + Small[i to i]
+		}
+	}
+	while Out.length > 0 && (int)Out[0] >= 48 && (int)Out[0] <= 57 {
+		Out = Out[1 to]
+	}
+	return Out
+}
+
+// text written as a Cabby string, in its quotes
+str quoted const str &S {
+	return "\"" + S.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
+}
+
+// "a, b, c": its items
+list str items_of const str &Words {
+	list str Out
+	for W in Words.split "," {
+		str T = W.trim
+		if T.length > 0 {
+			Out.add T.copy
+		}
+	}
+	return Out
+}
+
+// ---- the tree, kept flat
+
+// where the parts held by part I start and end (I + 1 to the last one
+// deeper than it); -1 for the window: all of them
+long block_end const design &D, long I {
+	if I < 0 {
+		return D.Parts.length
+	}
+	long E = I + 1
+	while E < D.Parts.length && D.Parts[E].Depth > D.Parts[I].Depth {
+		E += 1
+	}
+	return E
+}
+
+// the parts straight inside part I (-1: the window's own)
+list long kids_of const design &D, long I {
+	list long Out
+	int Want = I < 0 ? 0 : D.Parts[I].Depth + 1
+	long From = I < 0 ? 0 : I + 1
+	long To = block_end D, I
+	for j in From to To - 1 {
+		if D.Parts[j].Depth == Want {
+			Out.add j
+		}
+	}
+	return Out
+}
+
+// the part that holds part I (-1: the window)
+long parent_of const design &D, long I {
+	long j = I - 1
+	while j >= 0 {
+		if D.Parts[j].Depth < D.Parts[I].Depth {
+			return j
+		}
+		j -= 1
+	}
+	return -1
+}
+
+// a name no part has yet: Button1, Button2...
+str free_name const design &D, const str &Base {
+	int N = 1
+	while true {
+		str Try = Base + N.text
+		bool Taken = false
+		for P in D.Parts {
+			if P.Name == Try {
+				Taken = true
+			}
+		}
+		if !Taken {
+			return Try
+		}
+		N += 1
+	}
+}
+
+// ---- the code it writes
+
+// a part's code, in build_parts: its making, and what it's given
+str part_code const design &D, long I {
+	const part &P = D.Parts[I]
+	long Up = parent_of D, I
+	str In = Up < 0 ? "" : D.Parts[Up].Name + "."
+	str T = "\t\t"
+	str Out = ""
+	if P.Kind == "separator" {
+		return T + In + "add_separator\n"
+	}
+	if P.Kind == "tab" {
+		return T + "gui.column " + P.Name + " = " + In + "add_tab " + quoted(P.Words) + "\n"
+	}
+	str Left = kept(P.Kind) ? P.Name + " = " : type_of(P.Kind) + " " + P.Name + " = "
+	str Make = ""
+	if P.Kind == "label" || P.Kind == "button" || P.Kind == "check" {
+		Make = "add_" + P.Kind + " " + quoted(P.Words)
+	} else if P.Kind == "slider" {
+		Make = "add_slider " + P.W.text + ", " + P.H.text
+	} else if P.Kind == "canvas" {
+		Make = "add_canvas " + P.W.text + ", " + P.H.text
+	} else {
+		Make = "add_" + P.Kind.replace(" ", "_")
+	}
+	Out = T + Left + In + Make + "\n"
+	if (P.Kind == "entry" || P.Kind == "text area") && P.Words.length > 0 {
+		Out = Out + T + P.Name + ".set_text " + quoted(P.Words) + "\n"
+	}
+	if P.Kind == "choice" || P.Kind == "list" {
+		str Adding = P.Kind == "choice" ? ".add_option " : ".add_item "
+		for W in items_of P.Words {
+			Out = Out + T + P.Name + Adding + quoted(W) + "\n"
+		}
+	}
+	if P.Kind == "canvas" {
+		Out = Out + T + P.Name + ".on_draw " + draw_of(P) + "\n"
+	}
+	if P.Handler.length > 0 && event_of(P.Kind).length > 0 {
+		Out = Out + T + P.Name + "." + event_of(P.Kind) + " " + P.Handler + "\n"
+	}
+	return Out
+}
+
+// a canvas's drawing handler: draw_picture for Picture
+str draw_of const part &P {
+	return "draw_" + method_name(P.Name)
+}
+
+// the part the Development Center writes, in the window's object
+str generate const design &D {
+	str Out = START_LINE + "\n"
+	Out = Out + "\t// cdc: " + design_json(D) + "\n"
+	for P in D.Parts {
+		if kept(P.Kind) && P.Kind != "separator" {
+			Out = Out + "\t" + type_of(P.Kind) + " " + P.Name + "\n"
+		}
+	}
+	Out = Out + "\n\t// the window's parts, laid out as the Development Center has them\n"
+	Out = Out + "\tvoid build_parts {\n"
+	Out = Out + "\t\tset_title " + quoted(D.Title) + "\n"
+	Out = Out + "\t\tset_size " + D.W.text + ", " + D.H.text + "\n"
+	for i in D.Parts.length {
+		Out = Out + part_code(D, i)
+	}
+	Out = Out + "\t}\n"
+	Out = Out + END_LINE
+	return Out
+}
+
+// the handlers its parts call that the person's code hasn't yet, each an
+// empty method to fill in (a canvas's drawing too)
+list str stubs_wanted const design &D, const str &Code {
+	list str Out
+	for P in D.Parts {
+		list str Names
+		if P.Handler.length > 0 && event_of(P.Kind).length > 0 {
+			Names.add P.Handler.copy
+		}
+		if P.Kind == "canvas" {
+			Names.add draw_of(P)
+		}
+		for N in Names {
+			bool Have = Code.contains("\tvoid " + N + " {") || Out.contains(N)
+			if !Have {
+				Out.add N.copy
+			}
+		}
+	}
+	return Out
+}
+
+// the person's code with an empty method for each handler it lacks, put
+// at the end of the window's object (its "}" alone on a line, after the marker)
+str with_stubs const design &D, const str &Code {
+	list str Wanted = stubs_wanted D, Code
+	if Wanted.length == 0 {
+		return Code.copy
+	}
+	long M = Code.find MARKER_LINE
+	if M < 0 {
+		return Code.copy
+	}
+	str After = Code[M to]
+	long Close = After.find "\n}\n"
+	if Close < 0 {
+		return Code.copy
+	}
+	long At = M + Close + 1
+	str Adding = ""
+	for N in Wanted {
+		Adding = Adding + "\n\tvoid " + N + " {\n\t}\n"
+	}
+	str Before = Code[to At - 1]
+	return Before + Adding + Code[At to]
+}
+
+// the whole file: the person's code, the marker made into the built part
+str assemble const design &D, const str &Code {
+	long M = Code.find MARKER_LINE
+	if M < 0 {
+		return Code.copy
+	}
+	long After = M + MARKER_LINE.length
+	return Code[to M - 1] + generate(D) + Code[After to]
+}
+
+// the person's code for a new window, the marker where the built part goes
+str new_code const design &D {
+	str Out = "// " + D.Title + ": made with the Cabby Development Center.\n\nuse gui\n\n"
+	Out = Out + "object " + D.App + " : gui.window {\n"
+	Out = Out + MARKER_LINE + "\n\n"
+	Out = Out + "\tvoid build {\n\t\tbuild_parts\n\t}\n}\n\n"
+	Out = Out + "int main {\n\t" + D.App + " App\n\tApp.run\n\treturn 0\n}\n"
+	return Out
+}
+
+// a file opened: the person's code, its built part made the marker again
+// (a file the Development Center didn't make: the marker after its first
+// object's line)
+str code_in const str &Text {
+	long S = Text.find START_LINE
+	long E = Text.find END_LINE
+	if S >= 0 && E > S {
+		long After = E + END_LINE.length
+		return Text[to S - 1] + MARKER_LINE + Text[After to]
+	}
+	long O = Text.find "\nobject "
+	if O < 0 {
+		return Text.copy
+	}
+	str Rest = Text[O + 1 to]
+	long Eol = Rest.find "\n"
+	if Eol < 0 {
+		return Text.copy
+	}
+	long At = O + 1 + Eol + 1
+	return Text[to At - 1] + MARKER_LINE + "\n" + Text[At to]
+}
+
+// ---- the design as JSON
+
+str design_json const design &D {
+	json J = json.lookup
+	J["app"] = D.App.copy
+	J["title"] = D.Title.copy
+	J["width"] = (long)D.W
+	J["height"] = (long)D.H
+	J["phone"] = D.Phone
+	json L = json.list
+	for P in D.Parts {
+		json O = json.lookup
+		O["kind"] = P.Kind.copy
+		O["name"] = P.Name.copy
+		O["words"] = P.Words.copy
+		O["handler"] = P.Handler.copy
+		O["depth"] = (long)P.Depth
+		O["w"] = (long)P.W
+		O["h"] = (long)P.H
+		L.add O
+	}
+	J["parts"] = L
+	return J.text
+}
+
+// the design kept in a file ("app" "" if there's none)
+design design_in const str &Text {
+	design D
+	D.W = 480
+	D.H = 560
+	long S = Text.find "\t// cdc: "
+	if S < 0 {
+		return D
+	}
+	str Rest = Text[S + 9 to]
+	long Eol = Rest.find "\n"
+	str Line = Eol < 0 ? Rest.copy : Rest[to Eol - 1]
+	if !json.can_read(Line) {
+		return D
+	}
+	json J = json.read Line
+	D.App = J["app"].str_or ""
+	D.Title = J["title"].str_or ""
+	D.W = (int)J["width"].long_or(480)
+	D.H = (int)J["height"].long_or(560)
+	D.Phone = J["phone"].bool_or false
+	for O in J["parts"] {
+		part P
+		P.Kind = O["kind"].str_or "label"
+		P.Name = O["name"].str_or ""
+		P.Words = O["words"].str_or ""
+		P.Handler = O["handler"].str_or ""
+		P.Depth = (int)O["depth"].long_or(0)
+		P.W = (int)O["w"].long_or(0)
+		P.H = (int)O["h"].long_or(0)
+		D.Parts.add P
+	}
+	return D
+}

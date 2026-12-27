@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Cabby Development Center
+Comment=Put a window together by dragging its parts, and get its Cabby
+Exec=cdc %f
+Icon=applications-development
+Terminal=false
+Categories=Development;IDE;
+MimeType=text/x-cabby;
