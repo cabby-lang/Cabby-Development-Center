@@ -34,4 +34,8 @@ install: cdc
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/cdc $(DESTDIR)$(PREFIX)/share/applications/cdc.desktop
 
-.PHONY: all check test install uninstall
+.PHONY: all check test install uninstall clean
+
+clean:
+	rm -f cdc
+	rm -rf shots
